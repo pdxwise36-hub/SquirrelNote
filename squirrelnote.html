@@ -336,9 +336,8 @@
   .acorn.on .stem { stroke: color-mix(in srgb, var(--accent) 55%, #4a2f14); }
   .acorn.on { animation: acornpop 0.32s var(--ease-spring); }
   @keyframes acornpop { 0% { transform: scale(0.55); } 55% { transform: scale(1.2); } 100% { transform: scale(1); } }
-  .item-text { flex: 1; background: none; border: none; font-size: 0.94rem; transition: color 0.2s; padding: 0.2rem 0; cursor: pointer; }
+  .item-text { flex: 1; background: none; border: none; font-size: 0.94rem; transition: color 0.2s; padding: 0.2rem 0; }
   .item-text:focus { outline: none; }
-  .item-text.item-text-input { cursor: text; }
   .item.done .item-text { color: var(--muted); text-decoration: line-through; }
   .item-del { color: var(--muted); opacity: 0; font-size: 0.78rem; transition: opacity 0.14s, transform 0.12s var(--ease-spring); }
   .item:hover .item-del { opacity: 0.55; }
@@ -349,6 +348,7 @@
   .additem input:focus { outline: none; border-color: var(--accent); }
   .link { color: var(--accent); font-size: 0.82rem; font-weight: 600; align-self: flex-start; margin-top: 0.5rem; }
   .link:hover { text-decoration: underline; }
+  .link.on { background: var(--accent-soft); padding: 0.15rem 0.5rem; border-radius: 8px; }
 
   /* ---- brainstorm map ---- */
   .bs-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0 0.2rem 0.6rem; flex-wrap: wrap; }
@@ -884,7 +884,7 @@
   // to tell whether a device is actually running the latest version or
   // stuck on something cached (browser cache, CDN lag, a stale home-screen
   // install), instead of guessing from symptoms alone.
-  const APP_BUILD = "2026-12-30.50-tap-to-edit-checklist-text";
+  const APP_BUILD = "2026-12-30.51-checklist-edit-mode";
   const NOTES_KEY = "squirrelnote.notes.v1";
   const PREFS_KEY = "squirrelnote.prefs.v1";
   const ACCENTS = [
@@ -3056,6 +3056,7 @@
     const ed = $("#editor");
     const n = selected();
     if (!n) {
+      lastEditorNoteId = null;
       ed.innerHTML = `<div class="placeholder"><div class="ph-inner">
         <div class="big">🐿️</div><h3>Your stash is ready</h3>
         <div>Pick something on the left, or start fresh.</div>
@@ -3065,6 +3066,10 @@
       $("#phList").onclick = () => newNote("checklist");
       return;
     }
+    // Opening a (different) note always starts in check-things-off view;
+    // "Edit list" has to be tapped on purpose each time, rather than staying
+    // on from a previous visit to this same list.
+    if (n.id !== lastEditorNoteId) { checklistEditingId = null; lastEditorNoteId = n.id; }
     const colorDots = NOTE_COLORS.map((c) => `<button class="sw ${(n.color === c || (!n.color && c === null)) ? "on" : ""}" data-color="${c || ""}" style="background:${c || "transparent"}" title="${c || "No color"}">${c === null ? "∅" : ""}</button>`).join("");
     const tagChips = (n.tags || []).map((t) => `<span class="tag" style="background:color-mix(in srgb, ${tagColor(t)} 28%, transparent);color:color-mix(in srgb, ${tagColor(t)} 58%, var(--fg))">#${esc(t)}<button data-untag="${esc(t)}">✕</button></span>`).join("");
     ed.innerHTML = `<div class="sheet">
@@ -3684,7 +3689,14 @@
   }
 
   const openSteps = new Set(); // which items have their "break it down" panel open
+  // Which checklist (by note id) is currently unlocked for adding/deleting/
+  // renaming items. Everything else only ever lets you check things off --
+  // that's the point: opening a grocery list should never risk a stray tap
+  // editing or deleting something, only an explicit "Edit list" tap should.
+  let checklistEditingId = null;
+  let lastEditorNoteId = null;
   function renderChecklist(n) {
+    const editing = checklistEditingId === n.id;
     const items = n.items || [];
     const done = items.filter(itemDone).length;
     const allDone = items.length > 0 && done === items.length;
@@ -3698,6 +3710,7 @@
     };
     $("#body").innerHTML = `
       <div class="chk-controls">
+        <button class="link ${editing ? "on" : ""}" id="editModeBtn" style="margin:0">${editing ? "✓ Done editing" : "✏️ Edit list"}</button>
         <label class="repeat-ctl">🔁 Repeats
           <select id="repeatSel"><option value="none">Off</option><option value="daily">Daily</option><option value="weekdays">Weekdays</option><option value="weekly">Weekly</option><option value="biweekly">Biweekly</option><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select>
         </label>
@@ -3718,27 +3731,27 @@
             const subrows = subs.map((s) => `
               <div class="subitem ${s.checked ? "done" : ""}">
                 <button class="check sub" data-subtoggle="${it.id}|${s.id}" aria-label="Toggle step">${ACORN(s.checked)}</button>
-                <div class="item-text" data-subedittext="${it.id}|${s.id}" role="button" tabindex="0">${esc(s.text) || "…"}</div>
-                <button class="item-del" data-subdel="${it.id}|${s.id}" aria-label="Remove step">✕</button>
+                ${editing ? `<input class="item-text" data-subtext="${it.id}|${s.id}" value="${esc(s.text)}" />` : `<div class="item-text">${esc(s.text) || "…"}</div>`}
+                ${editing ? `<button class="item-del" data-subdel="${it.id}|${s.id}" aria-label="Remove step">✕</button>` : ""}
               </div>`).join("");
             return `
             <div class="item ${dn ? "done" : ""}" data-id="${it.id}">
-              <span class="grip" title="Drag to reorder">⠿</span>
+              ${editing ? `<span class="grip" title="Drag to reorder">⠿</span>` : ""}
               <button class="check" data-toggle="${it.id}" aria-label="Toggle">${ACORN(dn)}</button>
-              <div class="item-text" data-edittext="${it.id}" role="button" tabindex="0">${esc(it.text) || "…"}</div>
-              <button class="stepbtn ${open ? "on" : ""}" data-steps="${it.id}" title="Break into steps">⤵${subs.length ? `<span class="stepn">${subs.filter((s) => s.checked).length}/${subs.length}</span>` : ""}</button>
-              <button class="item-del" data-del="${it.id}" aria-label="Remove">✕</button>
+              ${editing ? `<input class="item-text" data-text="${it.id}" value="${esc(it.text)}" />` : `<div class="item-text">${esc(it.text) || "…"}</div>`}
+              ${editing ? `<button class="stepbtn ${open ? "on" : ""}" data-steps="${it.id}" title="Break into steps">⤵${subs.length ? `<span class="stepn">${subs.filter((s) => s.checked).length}/${subs.length}</span>` : ""}</button>` : ""}
+              ${editing ? `<button class="item-del" data-del="${it.id}" aria-label="Remove">✕</button>` : ""}
             </div>
-            ${open ? `<div class="substeps">${subrows}<div class="addsub"><span class="plus">＋</span><input data-addsub="${it.id}" placeholder="Add a step…" /></div></div>` : ""}`;
+            ${open ? `<div class="substeps">${subrows}${editing ? `<div class="addsub"><span class="plus">＋</span><input data-addsub="${it.id}" placeholder="Add a step…" /></div>` : ""}</div>` : ""}`;
           }).join("")}
         </div>
-        <div class="additem"><span class="plus">＋</span><input id="newItem" placeholder="Add an item…" /></div>
+        ${editing ? `<div class="additem"><span class="plus">＋</span><input id="newItem" placeholder="Add an item…" /></div>` : ""}
       </div>
-      ${showBulk ? `
+      ${editing ? (showBulk ? `
         <div class="bulk">
           <textarea id="bulkText" placeholder="Paste or type anything — turn each line into a to-do."></textarea>
           <div class="bulk-actions"><button class="btn-sm accent" id="bulkSplit">Split into to-dos</button><button class="btn-sm" id="bulkCancel">Cancel</button></div>
-        </div>` : `<button class="link" id="showBulk">＋ Add from text…</button>`}
+        </div>` : `<button class="link" id="showBulk">＋ Add from text…</button>`) : ""}
     `;
     // Checked items sink below the still-open ones (stable sort keeps each
     // group's relative order), so the top of the list is always what's left to do.
@@ -3771,40 +3784,19 @@
       if (it.sub.length) it.checked = it.sub.every((z) => z.checked);
       touch(n); saveSoon(); renderChecklist(n); refreshCard(n.id);
     }));
-    // An item's text is plain (non-editable) display by default -- only a
-    // deliberate tap on it swaps in a real input to rename it. Before this,
-    // the text itself WAS a live input sitting right next to the checkbox,
-    // so a slightly mis-aimed tap (easy on a phone, worse on a long grocery
-    // list) landed in the text box and popped the keyboard instead of
-    // simply checking the item off.
-    function makeEditableText(el, getText, setText) {
-      const enterEdit = () => {
-        const input = document.createElement("input");
-        input.className = "item-text item-text-input";
-        input.value = getText();
-        el.replaceWith(input);
-        input.focus(); input.select();
-        let committed = false;
-        const commit = () => {
-          if (committed) return; committed = true;
-          setText(input.value); touch(n); saveSoon(); flashSaving();
-          renderChecklist(n); refreshCard(n.id);
-        };
-        input.addEventListener("blur", commit);
-        input.addEventListener("keydown", (e) => { if (e.key === "Enter") input.blur(); });
-      };
-      el.addEventListener("click", enterEdit);
-      el.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); enterEdit(); } });
-    }
-    $("#body").querySelectorAll("[data-edittext]").forEach((el) => {
-      const it = items.find((x) => x.id === el.dataset.edittext);
-      if (it) makeEditableText(el, () => it.text, (v) => { it.text = v; });
-    });
-    $("#body").querySelectorAll("[data-subedittext]").forEach((el) => {
-      const [iid, sid] = el.dataset.subedittext.split("|");
-      const it = items.find((x) => x.id === iid); const s = it && (it.sub || []).find((x) => x.id === sid);
-      if (s) makeEditableText(el, () => s.text, (v) => { s.text = v; });
-    });
+    const editBtn = $("#editModeBtn");
+    if (editBtn) editBtn.onclick = () => { checklistEditingId = editing ? null : n.id; renderChecklist(n); };
+    // Item text is a real input only while "Edit list" is on -- otherwise
+    // it's plain, inert display. Before this, the text sat right next to the
+    // checkbox as an ALWAYS-live input, so a slightly mis-aimed tap (easy on
+    // a phone, worse on a long grocery list) landed in the text box and
+    // popped the keyboard instead of simply checking the item off.
+    $("#body").querySelectorAll("[data-text]").forEach((el) => el.addEventListener("input", () => { const it = items.find((x) => x.id === el.dataset.text); it.text = el.value; touch(n); saveSoon(); flashSaving(); }));
+    $("#body").querySelectorAll("[data-subtext]").forEach((el) => el.addEventListener("input", () => {
+      const [iid, sid] = el.dataset.subtext.split("|");
+      const it = items.find((x) => x.id === iid); const s = (it.sub || []).find((x) => x.id === sid);
+      if (s) { s.text = el.value; touch(n); saveSoon(); flashSaving(); }
+    }));
     // "break it down" — reveal/hide the sub-step panel for an item
     $("#body").querySelectorAll("[data-steps]").forEach((el) => el.addEventListener("click", () => {
       const id = el.dataset.steps;

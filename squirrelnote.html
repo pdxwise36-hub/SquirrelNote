@@ -336,8 +336,9 @@
   .acorn.on .stem { stroke: color-mix(in srgb, var(--accent) 55%, #4a2f14); }
   .acorn.on { animation: acornpop 0.32s var(--ease-spring); }
   @keyframes acornpop { 0% { transform: scale(0.55); } 55% { transform: scale(1.2); } 100% { transform: scale(1); } }
-  .item-text { flex: 1; background: none; border: none; font-size: 0.94rem; transition: color 0.2s; }
+  .item-text { flex: 1; background: none; border: none; font-size: 0.94rem; transition: color 0.2s; padding: 0.2rem 0; cursor: pointer; }
   .item-text:focus { outline: none; }
+  .item-text.item-text-input { cursor: text; }
   .item.done .item-text { color: var(--muted); text-decoration: line-through; }
   .item-del { color: var(--muted); opacity: 0; font-size: 0.78rem; transition: opacity 0.14s, transform 0.12s var(--ease-spring); }
   .item:hover .item-del { opacity: 0.55; }
@@ -883,7 +884,7 @@
   // to tell whether a device is actually running the latest version or
   // stuck on something cached (browser cache, CDN lag, a stale home-screen
   // install), instead of guessing from symptoms alone.
-  const APP_BUILD = "2026-08-13.49-what-should-i-do";
+  const APP_BUILD = "2026-12-30.50-tap-to-edit-checklist-text";
   const NOTES_KEY = "squirrelnote.notes.v1";
   const PREFS_KEY = "squirrelnote.prefs.v1";
   const ACCENTS = [
@@ -3717,14 +3718,14 @@
             const subrows = subs.map((s) => `
               <div class="subitem ${s.checked ? "done" : ""}">
                 <button class="check sub" data-subtoggle="${it.id}|${s.id}" aria-label="Toggle step">${ACORN(s.checked)}</button>
-                <input class="item-text" data-subtext="${it.id}|${s.id}" value="${esc(s.text)}" />
+                <div class="item-text" data-subedittext="${it.id}|${s.id}" role="button" tabindex="0">${esc(s.text) || "…"}</div>
                 <button class="item-del" data-subdel="${it.id}|${s.id}" aria-label="Remove step">✕</button>
               </div>`).join("");
             return `
             <div class="item ${dn ? "done" : ""}" data-id="${it.id}">
               <span class="grip" title="Drag to reorder">⠿</span>
               <button class="check" data-toggle="${it.id}" aria-label="Toggle">${ACORN(dn)}</button>
-              <input class="item-text" data-text="${it.id}" value="${esc(it.text)}" />
+              <div class="item-text" data-edittext="${it.id}" role="button" tabindex="0">${esc(it.text) || "…"}</div>
               <button class="stepbtn ${open ? "on" : ""}" data-steps="${it.id}" title="Break into steps">⤵${subs.length ? `<span class="stepn">${subs.filter((s) => s.checked).length}/${subs.length}</span>` : ""}</button>
               <button class="item-del" data-del="${it.id}" aria-label="Remove">✕</button>
             </div>
@@ -3770,12 +3771,40 @@
       if (it.sub.length) it.checked = it.sub.every((z) => z.checked);
       touch(n); saveSoon(); renderChecklist(n); refreshCard(n.id);
     }));
-    $("#body").querySelectorAll("[data-text]").forEach((el) => el.addEventListener("input", () => { const it = items.find((x) => x.id === el.dataset.text); it.text = el.value; touch(n); saveSoon(); flashSaving(); }));
-    $("#body").querySelectorAll("[data-subtext]").forEach((el) => el.addEventListener("input", () => {
-      const [iid, sid] = el.dataset.subtext.split("|");
-      const it = items.find((x) => x.id === iid); const s = (it.sub || []).find((x) => x.id === sid);
-      if (s) { s.text = el.value; touch(n); saveSoon(); flashSaving(); }
-    }));
+    // An item's text is plain (non-editable) display by default -- only a
+    // deliberate tap on it swaps in a real input to rename it. Before this,
+    // the text itself WAS a live input sitting right next to the checkbox,
+    // so a slightly mis-aimed tap (easy on a phone, worse on a long grocery
+    // list) landed in the text box and popped the keyboard instead of
+    // simply checking the item off.
+    function makeEditableText(el, getText, setText) {
+      const enterEdit = () => {
+        const input = document.createElement("input");
+        input.className = "item-text item-text-input";
+        input.value = getText();
+        el.replaceWith(input);
+        input.focus(); input.select();
+        let committed = false;
+        const commit = () => {
+          if (committed) return; committed = true;
+          setText(input.value); touch(n); saveSoon(); flashSaving();
+          renderChecklist(n); refreshCard(n.id);
+        };
+        input.addEventListener("blur", commit);
+        input.addEventListener("keydown", (e) => { if (e.key === "Enter") input.blur(); });
+      };
+      el.addEventListener("click", enterEdit);
+      el.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); enterEdit(); } });
+    }
+    $("#body").querySelectorAll("[data-edittext]").forEach((el) => {
+      const it = items.find((x) => x.id === el.dataset.edittext);
+      if (it) makeEditableText(el, () => it.text, (v) => { it.text = v; });
+    });
+    $("#body").querySelectorAll("[data-subedittext]").forEach((el) => {
+      const [iid, sid] = el.dataset.subedittext.split("|");
+      const it = items.find((x) => x.id === iid); const s = it && (it.sub || []).find((x) => x.id === sid);
+      if (s) makeEditableText(el, () => s.text, (v) => { s.text = v; });
+    });
     // "break it down" — reveal/hide the sub-step panel for an item
     $("#body").querySelectorAll("[data-steps]").forEach((el) => el.addEventListener("click", () => {
       const id = el.dataset.steps;
